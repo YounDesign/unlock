@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unlock! Tracker</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--side:#f0f2f6;--fg:#262730;--line:#d5d7de;--accent:#ff4b4b}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1117;--side:#262730;--fg:#fafafa;--line:#44464f}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--fg);display:flex;flex-wrap:wrap}
+aside{background:var(--side);padding:20px;flex:1 0 260px;max-width:300px;min-height:100vh}
+main{flex:999 1 320px;padding:20px;max-width:1000px;margin:auto}
+input,select,button{font:inherit;padding:8px;width:100%;margin:4px 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{cursor:pointer}
+progress{width:100%;accent-color:var(--accent)}
+.score{font-size:2.2rem;margin:0}
+.game{border-bottom:1px solid var(--line);padding:16px 0;text-align:center}
+.game img{width:50%;min-width:200px;max-width:100%;border-radius:8px}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;text-align:left}
+.checks input{width:auto;margin-right:8px;accent-color:var(--accent)}
+.alert{background:var(--accent);color:#fff;padding:20px;border-radius:10px;text-align:center}
+#status{color:var(--accent)}
+@media(max-width:600px){aside{max-width:none;min-height:0}}
+</style>
+</head>
+<body>
+<aside>
+  <h2>🏆 CLASSEMENT</h2>
+  <div id="rank"></div>
+  <hr>
+  <h3>👤 Ton Profil</h3>
+  <select id="user"></select>
+  <details><summary>➕ Nouveau Joueur</summary>
+    <input id="name" placeholder="Prénom" maxlength="30">
+    <button id="add">Ajouter</button>
+  </details>
+  <hr>
+  <button id="refresh">🔄 Rafraîchir l'App</button>
+  <p id="status" role="status"></p>
+</aside>
+<main>
+  <div id="pick" class="alert">Choisis ton nom dans le menu.</div>
+  <div id="profile" hidden>
+    <h1 id="who"></h1>
+    <p>Ton Score Total</p>
+    <p class="score" id="score"></p>
+    <progress id="bar"></progress>
+    <input id="search" placeholder="🔍 Rechercher une boîte...">
+    <div id="list"></div>
+  </div>
+</main>
+<script>
+// ⬇️ COLLEZ ICI l'adresse de votre application web Apps Script (finit par /exec)
+const API = 'https://script.google.com/macros/s/AKfycbyscrjsYduKlGhsxXitjOrD_6Ohpr81NHNqAALDguXK_7hd0bc5UGzwmLtY7TafytjDKA/exec';
+
+const $ = id => document.getElementById(id);
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
+let data = { users: [], games: [], done: {} };
+let user = localStorage.getItem('unlockUser') || '';
+let queue = Promise.resolve(), pending = 0;
+
+async function call(body) {
+  const res = await fetch(API, body ? { method: 'POST', body: JSON.stringify(body) } : {});
+  const json = await res.json();
+  if (json.error) throw new Error(json.error);
+  return json;
+}
+
+async function load() {
+  $('status').textContent = 'Chargement…';
+  try {
+    await queue;
+    data = await call();
+    $('status').textContent = '';
+    render();
+  } catch (e) {
+    $('status').textContent = 'Erreur de chargement : ' + e.message;
+  }
+}
+
+const score = u => Object.values(data.done[u] || {}).reduce((n, l) => n + l.length, 0);
+
+function renderScores() {
+  const ranking = [...data.users].sort((a, b) => score(b) - score(a)).slice(0, 5);
+  $('rank').replaceChildren(...ranking.map((u, i) =>
+    el('p', { textContent: `${['🥇','🥈','🥉'][i] || '👤'} ${u} : ${score(u)} pts` })));
+  if (!user) return;
+  const total = data.games.length * 3;
+  $('score').textContent = `${score(user)} / ${total}`;
+  $('bar').max = total || 1;
+  $('bar').value = score(user);
+}
+
+function renderList() {
+  const q = $('search').value.toLowerCase();
+  $('list').replaceChildren(...data.games.filter(g => g.title.toLowerCase().includes(q)).map(g => {
+    const card = el('div', { className: 'game' });
+    if (g.image.trim().startsWith('http')) card.append(el('img', { src: g.image.trim(), alt: '', loading: 'lazy' }));
+    const checks = el('div', { className: 'checks' });
+    g.names.forEach((name, i) => {
+      const id = 'Jeu' + (i + 1);
+      const box = el('input', { type: 'checkbox', checked: data.done[user][g.row].includes(id) });
+      box.onchange = () => toggle(g, id, box.checked);
+      const label = el('label');
+      label.append(box, name.trim() || 'Jeu ' + (i + 1));
+      checks.append(label);
+    });
+    card.append(el('h2', { textContent: g.title }), checks);
+    return card;
+  }));
+}
+
+function render() {
+  if (!data.users.includes(user)) user = '';
+  $('user').replaceChildren(new Option('Qui es-tu ?', ''), ...data.users.map(u => new Option(u, u)));
+  $('user').value = user;
+  $('pick').hidden = !!user;
+  $('profile').hidden = !user;
+  $('who').textContent = '🎮 ' + user;
+  renderScores();
+  if (user) renderList();
+}
+
+// Affichage immédiat, puis enregistrement dans l'ordre des clics
+function toggle(game, id, done) {
+  const list = data.done[user][game.row].filter(x => x !== id);
+  if (done) list.push(id);
+  data.done[user][game.row] = list;
+  renderScores();
+  const body = { action: 'toggle', user, row: game.row, title: game.title, game: id, done };
+  pending++;
+  $('status').textContent = 'Enregistrement…';
+  queue = queue.then(() => call(body)).then(
+    () => { if (!--pending) $('status').textContent = ''; },
+    e => {
+      pending--;
+      $('status').textContent = 'Non enregistré : ' + e.message;
+      alert('Non enregistré : ' + e.message + '\nAppuyez sur Rafraîchir.');
+    });
+}
+
+$('user').onchange = e => {
+  user = e.target.value;
+  localStorage.setItem('unlockUser', user);
+  render();
+};
+$('search').oninput = () => renderList();
+$('refresh').onclick = load;
+$('add').onclick = async () => {
+  const name = $('name').value.trim();
+  if (!name) return;
+  $('add').disabled = true;
+  try {
+    await queue;
+    data = await call({ action: 'addUser', name });
+    $('name').value = '';
+    render();
+  } catch (e) {
+    $('status').textContent = e.message;
+  }
+  $('add').disabled = false;
+};
+load();
+</script>
+</body>
+</html>
